@@ -1,0 +1,12 @@
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+agreements.jsonl
+
+# Personal prep material — not part of the deliverable repo
+LATHUND.md
+PRESENTATION.md
