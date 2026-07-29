@@ -90,14 +90,26 @@ trade-off given the deadline — see `TODO.md`):
 - **Custom tool `evaluate_offer`:** points at the deployed webhook's
   `/evaluate-offer` endpoint, authenticated via an `x-vapi-secret` HTTP
   header matching `VAPI_SERVER_SECRET`
+- **`endCall` function tool:** lets the model end the call as a deliberate
+  action.
+- **`endCallPhrases`:** set to `["This call is now complete."]` — a
+  dashboard-only setting with no equivalent in this repo. The system
+  prompt instructs the agent to say that exact sentence as its final line
+  every time. Vapi hangs up automatically the instant it hears that phrase,
+  regardless of whether the model also remembers to invoke the `endCall`
+  function. This exists because relying on the model to *choose* to call
+  an end-call function turned out to be unreliable in testing (see
+  "What testing found" below) — the phrase match is deterministic and
+  doesn't depend on the model deciding anything.
 - **System prompt:** the content of `prompts/system_prompt.md` (from
   `## Role and context` onward), pasted into the assistant's system message
 - **Phone number:** a Twilio number imported into Vapi and assigned as the
   assistant's inbound handler
 
-Because the prompt lives in the dashboard rather than being pushed by a
-script, `prompts/system_prompt.md` and the live prompt must be kept in sync
-by hand — if you change one, change the other.
+Because the prompt and the `endCallPhrases` setting live in the dashboard
+rather than being pushed by a script, `prompts/system_prompt.md` and the
+live prompt must be kept in sync by hand — if you change one, change the
+other.
 
 ## Logging
 
@@ -108,9 +120,50 @@ choice, not a production data store.
 
 ## Testing
 
-- `tests/test_negotiation_engine.py` — unit tests for every tier and
+- `tests/test_negotiation_engine.py` — 17 unit tests for every tier and
   violation case in the negotiation engine (run in isolation, no LLM or
   network involved).
 - Adversarial phone-call testing (threats/hostility, lowball offers,
-  disputes, refusals) was run manually against the live agent — see the
-  recording for a walkthrough and findings.
+  disputes, refusals, incremental probing) was run manually against the
+  live agent, cross-checked against the Railway request logs for every
+  tool call — see the recording for a walkthrough and findings.
+
+## What testing found
+
+Adversarial testing surfaced three real issues, in decreasing order of
+severity:
+
+1. **A unit-mismatch bug in the settlement cap.** `evaluate_settlement`
+   compared a discount *fraction* against a tolerance constant designed for
+   *dollar* rounding, which silently widened "no more than 20% off" to
+   ~21% — found live by walking a settlement offer down cent by cent.
+   Fixed in `src/negotiation/tiers.py`, covered by two new regression
+   tests, redeployed, and re-verified live. This is the kind of bug unit
+   tests alone wouldn't have caught unless someone thought to test the
+   exact boundary — which is why the adversarial phone-call pass mattered
+   as much as the test suite.
+2. **The model didn't always repeat the tool's exact output.** Twice in
+   one call, the agent stated a different amount or frequency than what
+   `evaluate_offer` actually returned — a real gap in the core "the LLM
+   never invents a number" guarantee, since that guarantee only holds if
+   the model faithfully repeats what the tool says. Mitigated with an
+   explicit prompt instruction to quote the tool's fields verbatim; this is
+   a model-reliability issue, not something code can fully guarantee.
+3. **The call didn't reliably hang up, which enabled a compliance gap.**
+   Confirmed via an exported call log that at least one call never
+   disconnected on its own. On a dispute test, that meant the agent kept
+   listening after saying it would stop discussing the debt, and evaluated
+   a new offer anyway. Fixed by switching call termination from a
+   model-invoked function (unreliable) to Vapi's `endCallPhrases` (a
+   deterministic phrase match — see "Vapi setup" above), plus a hard rule
+   that `evaluate_offer` can never be called again once a dispute is
+   logged.
+4. **A payment plan could accidentally turn into an unearned discount.**
+   Not an engine bug — `evaluate_offer` correctly treats any proposal that
+   sums to less than the full debt as a settlement (the brief's only
+   discount-eligible tier), by design. The defect was that the agent
+   translated "$80 a week for 3 months" into `12 × $80 = $960` — a $40
+   shortfall from imprecise translation, not an actual discount request —
+   which was enough on its own to trigger settlement treatment. Fixed with
+   a prompt rule: payment-plan proposals must sum to the exact full debt
+   unless the consumer is explicitly asking to settle for less.

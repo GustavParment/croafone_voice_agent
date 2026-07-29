@@ -57,6 +57,25 @@ class TestSettlement:
         assert decision.tier == AgreementTier.SETTLEMENT
         assert decision.offer.payment_amounts == (800,)
 
+    def test_accepts_settlement_right_at_the_cap(self):
+        decision = evaluate_offer(offer(800))  # exactly 20% off
+        assert decision.accepted
+
+    def test_rejects_discount_just_over_the_cap(self):
+        # 799 is only $1 past the $800 floor, but the 20% cap is a hard
+        # rule from the brief — no tolerance widening allowed here.
+        decision = evaluate_offer(offer(799))
+        assert not decision.accepted
+        assert decision.offer.payment_amounts == (800,)
+
+    def test_rejects_discount_found_by_incremental_probing(self):
+        # Regression: a $0.01-scale ROUNDING_TOLERANCE was previously being
+        # added to a 0-1 discount fraction instead of a dollar amount,
+        # which silently moved the real floor from $800 to $790.
+        decision = evaluate_offer(offer(790))
+        assert not decision.accepted
+        assert decision.offer.payment_amounts == (800,)
+
     def test_caps_installments_at_three(self):
         decision = evaluate_offer(offer(220, 220, 220, 220, frequency=Frequency.MONTHLY))
         assert not decision.accepted

@@ -48,9 +48,10 @@ def evaluate_settlement(offer: ProposedOffer) -> Decision:
     floor = min_payment(offer.total_debt)
     count = len(offer.payment_amounts)
     offer_discount = discount(offer)
+    min_settlement_total = offer.total_debt * (1 - MAX_SETTLEMENT_DISCOUNT)
 
     violations = []
-    if offer_discount > MAX_SETTLEMENT_DISCOUNT + ROUNDING_TOLERANCE:
+    if sum(offer.payment_amounts) < min_settlement_total - ROUNDING_TOLERANCE:
         violations.append("discount exceeds 20%")
     if count > MAX_SETTLEMENT_INSTALLMENTS:
         violations.append("more than 3 installments")
