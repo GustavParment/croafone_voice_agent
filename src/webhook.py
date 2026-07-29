@@ -21,6 +21,10 @@ from negotiation import Decision, Frequency, ProposedOffer, evaluate_offer
 load_dotenv()
 
 VAPI_SERVER_SECRET = os.environ.get("VAPI_SERVER_SECRET")
+if not VAPI_SERVER_SECRET:
+    raise RuntimeError(
+        "VAPI_SERVER_SECRET is not set — refusing to start without webhook auth."
+    )
 AGREEMENTS_LOG_PATH = Path(os.environ.get("AGREEMENTS_LOG_PATH", "agreements.jsonl"))
 
 logger = logging.getLogger("webhook")
@@ -65,7 +69,7 @@ def _decision_to_result(decision: Decision) -> dict:
 
 @app.post("/evaluate-offer")
 async def evaluate_offer_endpoint(request: Request):
-    if VAPI_SERVER_SECRET and request.headers.get("x-vapi-secret") != VAPI_SERVER_SECRET:
+    if request.headers.get("x-vapi-secret") != VAPI_SERVER_SECRET:
         raise HTTPException(status_code=401, detail="Invalid server secret.")
 
     body = await request.json()
