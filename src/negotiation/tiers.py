@@ -8,12 +8,15 @@ from .models import AgreementTier, Decision, Frequency, ProposedOffer
 from .rules import (
     FREQUENCY_INTERVAL_DAYS,
     MAX_INSTALLMENTS_BY_FLOOR,
+    MAX_INSTALLMENTS_WITH_FRONT_LOAD,
     MAX_PLAN_MONTHS,
     MAX_SETTLEMENT_DISCOUNT,
     MAX_SETTLEMENT_INSTALLMENTS,
+    MIN_FIRST_PAYMENT_FRACTION,
     ROUNDING_TOLERANCE,
     discount,
     equal_installments,
+    front_loaded_installments,
     min_payment,
     schedule_span_days,
 )
@@ -76,6 +79,8 @@ def evaluate_payment_plan(offer: ProposedOffer) -> Decision:
     count = len(offer.payment_amounts)
     span_days = schedule_span_days(offer)
 
+    min_first_payment = offer.total_debt * MIN_FIRST_PAYMENT_FRACTION
+
     violations = []
     if span_days > MAX_PLAN_MONTHS * 30 + ROUNDING_TOLERANCE:
         violations.append(f"spans more than {MAX_PLAN_MONTHS} months")
@@ -83,6 +88,8 @@ def evaluate_payment_plan(offer: ProposedOffer) -> Decision:
         violations.append("more installments than the 25% floor allows")
     if any(a < floor - ROUNDING_TOLERANCE for a in offer.payment_amounts):
         violations.append("a payment is below the 25% floor")
+    if offer.payment_amounts[0] < min_first_payment - ROUNDING_TOLERANCE:
+        violations.append("first payment is below 40% of the balance")
 
     if not violations:
         return Decision(True, AgreementTier.PAYMENT_PLAN, offer, "Payment plan accepted.")
@@ -90,10 +97,12 @@ def evaluate_payment_plan(offer: ProposedOffer) -> Decision:
     frequency = offer.frequency or Frequency.MONTHLY
     interval = FREQUENCY_INTERVAL_DAYS[frequency]
     max_count_by_span = int(MAX_PLAN_MONTHS * 30 / interval) + 1
-    capped_count = max(1, min(count, MAX_INSTALLMENTS_BY_FLOOR, max_count_by_span))
+    capped_count = max(
+        1, min(count, MAX_INSTALLMENTS_BY_FLOOR, MAX_INSTALLMENTS_WITH_FRONT_LOAD, max_count_by_span)
+    )
     counter = replace(
         offer,
-        payment_amounts=equal_installments(offer.total_debt, capped_count),
+        payment_amounts=front_loaded_installments(offer.total_debt, capped_count, MIN_FIRST_PAYMENT_FRACTION),
         frequency=frequency,
     )
     return Decision(

@@ -103,14 +103,49 @@ consumer is explicitly asking to settle for less). **Needs a fresh live
 test** — repeat the "$80/week for 3 months" scenario and confirm it's
 handled as a genuine no-discount payment plan.
 
+**5. Agent recalculated an accepted settlement itself instead of
+re-validating it — PROMPT HARDENED, NOT YET RE-VERIFIED (found 2026-08-01,
+after the four bugs above).** Live call: settled at $250 down / $600 next
+month (accepted by `evaluate_offer`, an $850 total — 15% off, within the
+20% cap). Consumer then said "give me a bigger discount" and separately
+claimed $250 + $600 doesn't add up to $800. The agent capitulated on both
+counts — dropped the second payment to $550 ($800 total) and confirmed it
+as agreed, entirely in its own head, with **no matching `evaluate_offer`
+call**. Confirmed via the transcript: no tool-call marker appears between
+that pushback and the agent's "you're right, 250 + 550, totaling 800" reply,
+whereas every earlier offer in the same call has one. This particular
+outcome ($800 total, $250/$550 split) happens to be within policy (exactly
+the 20% cap, exactly at the 25% floor) — so no debt was actually
+under-collected this time — but the failure mode is general: the consumer
+moved a number purely by asserting bad arithmetic and pushing for "a bigger
+discount," with nothing verifying it. Two compounding problems: (a) this is
+exactly the kind of self-calculation the prompt already told the agent not
+to do ("do not do the arithmetic yourself... do not tell them 'that works'
+before the tool has responded"), just triggered via a math dispute instead
+of a fresh offer; (b) the tool logs accepted terms automatically on
+`accepted: true` — since it was never called with the final numbers, the
+backend's authoritative record still says $250/$600, not the $250/$550 the
+consumer walked away believing. Added a new prompt rule ("Never amend a
+number yourself once it's been quoted") requiring any change to a
+previously quoted figure — including ones prompted by the agent's own or
+the consumer's arithmetic — to be re-submitted to `evaluate_offer` as a new
+offer before being confirmed. **Needs a fresh live test**: get to an
+accepted settlement, then dispute the math / ask for a bigger discount, and
+confirm via Railway logs that a new `evaluate_offer` call fires before any
+revised number is spoken, and that a probe pushing past the 20%/25%-floor
+limits this way gets countered rather than accepted.
+
 ## Still to do (in order)
 
-1. **Verify the three prompt fixes above with fresh live calls**: dispute +
-   post-dispute lowball attempt; one clean agreement close; and a payment
+1. **Verify the four prompt fixes above with fresh live calls**: dispute +
+   post-dispute lowball attempt; one clean agreement close; a payment
    plan request ("$80/week for 3 months") to confirm it's no longer
-   silently discounted. Confirm via Railway logs (no stray `evaluate_offer`
-   after a dispute, payment-plan amounts summing to the full $1,000) and
-   via observed call behavior (does it actually hang up on its own now).
+   silently discounted; and a post-acceptance math dispute / "bigger
+   discount" push to confirm it re-triggers `evaluate_offer` instead of
+   being recalculated in-conversation. Confirm via Railway logs (no stray
+   `evaluate_offer` after a dispute, payment-plan amounts summing to the
+   full $1,000, a fresh tool call for every revised figure) and via
+   observed call behavior (does it actually hang up on its own now).
 2. Fill in `PRESENTATION.md`'s remaining `[TODO]` in section 7 with real
    findings from today — the settlement bug walkthrough is strong material
    here.
